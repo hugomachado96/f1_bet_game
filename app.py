@@ -23,10 +23,18 @@ from scoring import (
 
 app = Flask(__name__)
 app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "altera-esta-chave-em-producao")
-app.config["SQLALCHEMY_DATABASE_URI"] = os.environ.get("DATABASE_URL", "sqlite:///f1_bets.db")
+
+database_url = os.environ.get("DATABASE_URL", "sqlite:///f1_bets.db")
+if database_url.startswith("postgres://"):
+    database_url = database_url.replace("postgres://", "postgresql://", 1)
+
+app.config["SQLALCHEMY_DATABASE_URI"] = database_url
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 
 db.init_app(app)
+
+with app.app_context():
+    db.create_all()
 
 
 def login_required(fn):
@@ -263,7 +271,6 @@ def index():
     now_l = now_lisbon()
     season = now_l.year
 
-    # Seleciona próxima corrida ou a última da época
     race = (
         Race.query.filter(Race.season == season)
         .order_by(Race.race_start_utc.asc())
@@ -316,7 +323,10 @@ def index():
 @login_required
 def web_submit_bet(race_id: int):
     user = current_user()
-    race = db.session.get(Race, race_id) or redirect(url_for("index"))
+    race = db.session.get(Race, race_id)
+    if not race:
+        return redirect(url_for("index"))
+
     submitted_utc = datetime.now(timezone.utc)
     late = is_submission_late(race, submitted_utc)
 
@@ -416,6 +426,4 @@ def create_user_cmd():
 
 
 if __name__ == "__main__":
-    with app.app_context():
-        db.create_all()
     app.run(debug=True)
