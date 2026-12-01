@@ -1,67 +1,58 @@
-from datetime import datetime, timezone
+from datetime import datetime, time, timezone
 from zoneinfo import ZoneInfo
+from models import Bet, Race
 
-LISBON = ZoneInfo("Europe/Lisbon")
-
-
-def _as_utc(value: datetime) -> datetime:
-    """Treat naive database datetimes as UTC and normalize aware values to UTC."""
-    if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc)
-
-
-def race_day_midnight_lisbon(race):
-    """Return midnight at the start of the race's local Lisbon calendar day."""
-    race_start = _as_utc(race.race_start_utc).astimezone(LISBON)
-    return datetime.combine(race_start.date(), datetime.min.time(), tzinfo=LISBON)
+LISBON_TZ = ZoneInfo("Europe/Lisbon")
 
 
 def now_lisbon() -> datetime:
-    return datetime.now(LISBON)
+    return datetime.now(timezone.utc).astimezone(LISBON_TZ)
 
 
-def is_submission_late(race, submitted_at_utc: datetime) -> bool:
-    """A submission is late at or after midnight Lisbon time on race day."""
-    submitted = _as_utc(submitted_at_utc)
-    deadline = race_day_midnight_lisbon(race).astimezone(timezone.utc)
-    return submitted >= deadline
+def race_day_midnight_lisbon(race: Race) -> datetime:
+    """Devolve 00:00:00 do dia da corrida no fuso horário Europe/Lisbon."""
+    race_local = race.race_start_utc.astimezone(LISBON_TZ)
+    return datetime.combine(race_local.date(), time.min, tzinfo=LISBON_TZ)
 
 
-def is_revealed(race, now=None) -> bool:
-    """Picks become visible at midnight Lisbon time on the race date."""
-    current = _as_utc(now or datetime.now(timezone.utc))
-    reveal_at = race_day_midnight_lisbon(race).astimezone(timezone.utc)
-    return current >= reveal_at
+def is_revealed(race: Race, reference_time: datetime | None = None) -> bool:
+    """As apostas só ficam visíveis a partir das 00:00 do dia da corrida (Europe/Lisbon)."""
+    current = reference_time or now_lisbon()
+    return current >= race_day_midnight_lisbon(race)
 
 
-def calculate_raw_points(bet, race) -> int:
-    """Award points for each exact finishing-position prediction that matches."""
-    score = 0
-    scoring_fields = (
-        ("p1_pick", "p1_official", 5),
-        ("p5_pick", "p5_official", 3),
-        ("p10_pick", "p10_official", 2),
-        ("last_classified_pick", "last_classified_official", 1),
-    )
-    for pick_field, result_field, points in scoring_fields:
-        pick = (getattr(bet, pick_field, "") or "").strip().upper()
-        result = (getattr(race, result_field, "") or "").strip().upper()
-        if pick and result and pick == result:
-            score += points
-    return score
+def is_submission_late(race: Race, submitted_utc: datetime) -> bool:
+    """Considera atraso qualquer submissão a partir das 00:00 do dia da corrida."""
+    submitted_local = submitted_utc.astimezone(LISBON_TZ)
+    return submitted_local >= race_day_midnight_lisbon(race)
 
 
-def compute_late_penalties_for_season(bets) -> None:
-    """Apply an escalating season penalty: late bets incur -1, -2, -3, ... points.
+def calculate_raw_points(bet: Bet, race: Race) -> int:
+    """P1=5, P5=3, P10=2, Último classificado=1."""
+    if not all([race.p1_official, race.p5_official, race.p10_official, race.last_classified_official]):
+        raise ValueError("Resultados oficiais da corrida ainda não estão completos.")
 
-    The passed bets are expected in race/submission order. Re-running this function
-    is safe because each penalty is recalculated from the current late flags.
+    points = 0
+    if bet.p1_pick.strip().upper() == race.p1_official.strip().upper():
+        points += 5
+    if bet.p5_pick.strip().upper() == race.p5_official.strip().upper():
+        points += 3
+    if bet.p10_pick.strip().upper() == race.p10_official.strip().upper():
+        points += 2
+    if bet.last_classified_pick.strip().upper() == race.last_classified_official.strip().upper():
+        points += 1
+    return points
+
+
+def compute_late_penalties_for_season(season_bets_ordered: list[Bet]) -> None:
     """
-    late_number = 0
-    for bet in bets:
+    Recebe todas as apostas de um utilizador numa época, ordenadas cronologicamente
+    por corrida/submissão, e atribui penalização incremental (-1, -2, -3...).
+    """
+    violation_count = 0
+    for bet in season_bets_ordered:
         if bet.is_late:
-            late_number += 1
-            bet.penalty_applied = -late_number
+            violation_count += 1
+            bet.penalty_applied = -violation_count
         else:
             bet.penalty_applied = 0
