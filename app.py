@@ -22,7 +22,7 @@ from scoring import (
 )
 
 app = Flask(__name__)
-app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "altera-esta-chave-em-producao")
+app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "postgresql://neondb_owner:npg_UlyQG78vuqFh@ep-patient-resonance-bj7k0ajh-pooler.c-3.eu-west-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require")
 
 database_url = os.environ.get("DATABASE_URL", "sqlite:///f1_bets.db")
 if database_url.startswith("postgres://"):
